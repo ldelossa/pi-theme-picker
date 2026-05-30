@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add fuzzy search to the interactive picker and `/theme` argument completions.
+
 ## 0.1.0
 
 - Initial npm-ready Pi package.

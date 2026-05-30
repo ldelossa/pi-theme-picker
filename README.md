@@ -21,9 +21,11 @@ pi -e /home/louis/git/js/pi-theme-picker
 ## Usage
 
 ```text
-/theme              # open an interactive theme picker
+/theme              # open an interactive, fuzzy-searchable theme picker
 /theme nord         # switch directly to a theme by name
 ```
+
+Inside the picker, type to fuzzy-filter themes, use backspace to edit the search, and press `ctrl+u` to clear it.
 
 The selected theme is applied immediately and persisted to Pi's global `settings.json`.
 

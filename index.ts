@@ -14,7 +14,16 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DynamicBorder, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Container, type SelectItem, SelectList, Text } from "@earendil-works/pi-tui";
+import {
+	Container,
+	decodeKittyPrintable,
+	fuzzyFilter,
+	Key,
+	matchesKey,
+	type SelectItem,
+	SelectList,
+	Text,
+} from "@earendil-works/pi-tui";
 
 /**
  * Persist theme choice to global settings.json.
@@ -35,6 +44,22 @@ function persistTheme(theme: string): void {
 	} catch {
 		// Non-fatal: theme still applied for this session.
 	}
+}
+
+function getThemeItems(themes: string[], currentTheme: string | undefined, query: string): SelectItem[] {
+	return fuzzyFilter(themes, query, (themeName) => themeName).map((name) => ({
+		value: name,
+		label: name === currentTheme ? `${name} (active)` : name,
+	}));
+}
+
+function getPrintableInput(data: string): string | undefined {
+	const kittyPrintable = decodeKittyPrintable(data);
+	if (kittyPrintable) return kittyPrintable;
+
+	if (data.length === 1 && data >= " " && data !== "\x7f") return data;
+
+	return undefined;
 }
 
 export default function themePicker(pi: ExtensionAPI) {
@@ -81,30 +106,45 @@ export default function themePicker(pi: ExtensionAPI) {
 			return;
 		}
 
-		const items: SelectItem[] = allThemes.map((name) => ({
-			value: name,
-			label: name === currentTheme ? `${name} (active)` : name,
-		}));
-
 		const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 			const container = new Container();
-			container.addChild(new DynamicBorder((str: string) => theme.fg("accent", str)));
+			let query = "";
+			let selectList: SelectList | undefined;
 
-			container.addChild(new Text(theme.fg("accent", theme.bold("Select Theme")), 1, 0));
+			const createSelectList = () => {
+				const items = getThemeItems(allThemes, currentTheme, query);
+				const list = new SelectList(items, Math.min(Math.max(items.length, 1), 12), {
+					selectedPrefix: (text) => theme.fg("accent", text),
+					selectedText: (text) => theme.fg("accent", text),
+					scrollInfo: (text) => theme.fg("dim", text),
+					noMatch: () => theme.fg("warning", "  No matching themes"),
+				});
 
-			const selectList = new SelectList(items, Math.min(items.length, 12), {
-				selectedPrefix: (text) => theme.fg("accent", text),
-				selectedText: (text) => theme.fg("accent", text),
-				scrollInfo: (text) => theme.fg("dim", text),
-				noMatch: (text) => theme.fg("warning", text),
-			});
+				list.onSelect = (item) => done(item.value);
+				list.onCancel = () => done(null);
 
-			selectList.onSelect = (item) => done(item.value);
-			selectList.onCancel = () => done(null);
+				return list;
+			};
 
-			container.addChild(selectList);
-			container.addChild(new Text(theme.fg("dim", "↑↓ navigate • enter select • esc cancel"), 1, 0));
-			container.addChild(new DynamicBorder((str: string) => theme.fg("accent", str)));
+			const rebuild = () => {
+				const queryText = query ? theme.fg("muted", ` search: ${query}`) : "";
+				const helpText = query
+					? "type to fuzzy search • backspace edit • ctrl+u clear • ↑↓ navigate • enter select • esc cancel"
+					: "type to fuzzy search • ↑↓ navigate • enter select • esc cancel";
+
+				container.clear();
+				container.addChild(new DynamicBorder((str: string) => theme.fg("accent", str)));
+				container.addChild(new Text(theme.fg("accent", theme.bold("Select Theme")) + queryText, 1, 0));
+
+				selectList = createSelectList();
+				container.addChild(selectList);
+
+				container.addChild(new Text(theme.fg("dim", helpText), 1, 0));
+				container.addChild(new DynamicBorder((str: string) => theme.fg("accent", str)));
+				container.invalidate();
+			};
+
+			rebuild();
 
 			return {
 				render(width: number) {
@@ -114,7 +154,33 @@ export default function themePicker(pi: ExtensionAPI) {
 					container.invalidate();
 				},
 				handleInput(data: string) {
-					selectList.handleInput(data);
+					if (matchesKey(data, Key.ctrl("u"))) {
+						if (query) {
+							query = "";
+							rebuild();
+							tui.requestRender();
+						}
+						return;
+					}
+
+					if (matchesKey(data, Key.backspace)) {
+						if (query) {
+							query = query.slice(0, -1);
+							rebuild();
+							tui.requestRender();
+						}
+						return;
+					}
+
+					const printable = getPrintableInput(data);
+					if (printable !== undefined) {
+						query += printable;
+						rebuild();
+						tui.requestRender();
+						return;
+					}
+
+					selectList?.handleInput(data);
 					tui.requestRender();
 				},
 			};
@@ -131,9 +197,9 @@ export default function themePicker(pi: ExtensionAPI) {
 	 * Get autocompletion suggestions for "/theme ..." args.
 	 */
 	function getThemeCompletions(prefix: string) {
-		const filtered = allThemes.filter((theme) => theme.startsWith(prefix));
+		const filtered = fuzzyFilter(allThemes, prefix, (themeName) => themeName);
 		if (filtered.length === 0) return null;
-		return filtered.map((theme) => ({ value: theme, label: theme }));
+		return filtered.map((themeName) => ({ value: themeName, label: themeName }));
 	}
 
 	// Register /theme command.

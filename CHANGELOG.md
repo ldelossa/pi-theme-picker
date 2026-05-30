@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Add fuzzy search to the interactive picker and `/theme` argument completions.
+- Add GitHub repository metadata to the npm package.
 
 ## 0.1.0
 

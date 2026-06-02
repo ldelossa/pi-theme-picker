@@ -27,7 +27,7 @@ pi -e /home/louis/git/js/pi-theme-picker
 
 Inside the picker, type to fuzzy-filter themes, use backspace to edit the search, and press `ctrl+u` to clear it.
 
-The selected theme is applied immediately and persisted to Pi's global `settings.json`.
+The highlighted theme is live-previewed as you navigate. Press `enter` to apply and persist it to Pi's global `settings.json`, or `esc` to cancel and restore the original theme.
 
 ## Notes
 

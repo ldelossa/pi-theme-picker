@@ -106,35 +106,109 @@ export default function themePicker(pi: ExtensionAPI) {
 			return;
 		}
 
+		const originalTheme = ctx.ui.theme.name ?? currentTheme;
+		const originalThemeObject = originalTheme ? ctx.ui.getTheme(originalTheme) : undefined;
+
+		const restoreOriginalTheme = () => {
+			if (!originalTheme) return;
+
+			const themeToRestore = originalThemeObject ?? ctx.ui.getTheme(originalTheme);
+			if (themeToRestore) {
+				currentTheme = themeToRestore.name ?? originalTheme;
+				ctx.ui.setTheme(themeToRestore);
+				return;
+			}
+
+			const result = ctx.ui.setTheme(originalTheme);
+			if (result.success) {
+				currentTheme = ctx.ui.theme.name ?? originalTheme;
+			}
+		};
+
 		const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 			const container = new Container();
+			const previewCache = new Map<string, NonNullable<ReturnType<typeof ctx.ui.getTheme>>>();
 			let query = "";
+			let selectedValue: string | undefined = currentTheme;
+			let previewedTheme = currentTheme;
 			let selectList: SelectList | undefined;
+
+			const getPreviewTheme = (name: string) => {
+				const cached = previewCache.get(name);
+				if (cached) return cached;
+
+				const themeToPreview = ctx.ui.getTheme(name);
+				if (themeToPreview) {
+					previewCache.set(name, themeToPreview);
+				}
+				return themeToPreview;
+			};
+
+			const previewTheme = (name: string) => {
+				if (name === previewedTheme) return;
+
+				const themeToPreview = getPreviewTheme(name);
+				if (!themeToPreview) {
+					ctx.ui.notify(`Theme "${name}" failed to load for preview.`, "warning");
+					return;
+				}
+
+				selectedValue = name;
+				currentTheme = themeToPreview.name ?? name;
+				previewedTheme = name;
+				ctx.ui.setTheme(themeToPreview);
+			};
+
+			const selectPreferredTheme = (list: SelectList, items: SelectItem[]) => {
+				const preferred = selectedValue ?? (query ? undefined : currentTheme);
+				if (!preferred) return;
+
+				const preferredIndex = items.findIndex((item) => item.value === preferred);
+				if (preferredIndex >= 0) {
+					list.setSelectedIndex(preferredIndex);
+				}
+			};
+
+			const previewSelectedTheme = () => {
+				const selectedItem = selectList?.getSelectedItem();
+				if (selectedItem) {
+					previewTheme(selectedItem.value);
+				}
+			};
 
 			const createSelectList = () => {
 				const items = getThemeItems(allThemes, currentTheme, query);
 				const list = new SelectList(items, Math.min(Math.max(items.length, 1), 12), {
 					selectedPrefix: (text) => theme.fg("accent", text),
 					selectedText: (text) => theme.fg("accent", text),
+					description: (text) => theme.fg("muted", text),
 					scrollInfo: (text) => theme.fg("dim", text),
 					noMatch: () => theme.fg("warning", "  No matching themes"),
 				});
 
-				list.onSelect = (item) => done(item.value);
+				selectPreferredTheme(list, items);
+				list.onSelectionChange = (item) => previewTheme(item.value);
+				list.onSelect = (item) => {
+					selectedValue = item.value;
+					done(item.value);
+				};
 				list.onCancel = () => done(null);
 
 				return list;
 			};
 
-			const rebuild = () => {
+			const rebuild = (options: { previewSelected?: boolean } = {}) => {
 				const queryText = query ? theme.fg("muted", ` search: ${query}`) : "";
+				const previewText = currentTheme ? theme.fg("muted", ` preview: ${currentTheme}`) : "";
 				const helpText = query
-					? "type to fuzzy search • backspace edit • ctrl+u clear • ↑↓ navigate • enter select • esc cancel"
-					: "type to fuzzy search • ↑↓ navigate • enter select • esc cancel";
+					? "live preview • type to fuzzy search • backspace edit • ctrl+u clear • ↑↓ preview • enter apply • esc cancel"
+					: "live preview • type to fuzzy search • ↑↓ preview • enter apply • esc cancel";
 
 				container.clear();
 				container.addChild(new DynamicBorder((str: string) => theme.fg("accent", str)));
-				container.addChild(new Text(theme.fg("accent", theme.bold("Select Theme")) + queryText, 1, 0));
+				container.addChild(
+					new Text(theme.fg("accent", theme.bold("Select Theme")) + queryText + previewText, 1, 0),
+				);
 
 				selectList = createSelectList();
 				container.addChild(selectList);
@@ -142,6 +216,10 @@ export default function themePicker(pi: ExtensionAPI) {
 				container.addChild(new Text(theme.fg("dim", helpText), 1, 0));
 				container.addChild(new DynamicBorder((str: string) => theme.fg("accent", str)));
 				container.invalidate();
+
+				if (options.previewSelected) {
+					previewSelectedTheme();
+				}
 			};
 
 			rebuild();
@@ -151,12 +229,13 @@ export default function themePicker(pi: ExtensionAPI) {
 					return container.render(width);
 				},
 				invalidate() {
-					container.invalidate();
+					rebuild();
 				},
 				handleInput(data: string) {
 					if (matchesKey(data, Key.ctrl("u"))) {
 						if (query) {
 							query = "";
+							selectedValue = currentTheme;
 							rebuild();
 							tui.requestRender();
 						}
@@ -166,7 +245,8 @@ export default function themePicker(pi: ExtensionAPI) {
 					if (matchesKey(data, Key.backspace)) {
 						if (query) {
 							query = query.slice(0, -1);
-							rebuild();
+							selectedValue = query ? undefined : currentTheme;
+							rebuild({ previewSelected: Boolean(query) });
 							tui.requestRender();
 						}
 						return;
@@ -175,7 +255,8 @@ export default function themePicker(pi: ExtensionAPI) {
 					const printable = getPrintableInput(data);
 					if (printable !== undefined) {
 						query += printable;
-						rebuild();
+						selectedValue = undefined;
+						rebuild({ previewSelected: true });
 						tui.requestRender();
 						return;
 					}
@@ -186,7 +267,10 @@ export default function themePicker(pi: ExtensionAPI) {
 			};
 		});
 
-		if (!result) return;
+		if (!result) {
+			restoreOriginalTheme();
+			return;
+		}
 
 		if (applyTheme(result, ctx)) {
 			ctx.ui.notify(`Theme "${result}" applied`, "info");
